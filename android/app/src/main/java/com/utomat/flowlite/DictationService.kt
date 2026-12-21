@@ -140,6 +140,11 @@ class DictationService : Service() {
         return START_STICKY
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        place() // screen size changed (rotation, fold): pull the bubble back on screen if needed
+    }
+
     override fun onDestroy() {
         running = false
         periodic?.cancel()
@@ -192,9 +197,12 @@ class DictationService : Service() {
             addView(done, LinearLayout.LayoutParams(side, side).apply { leftMargin = gap })
         }
         val slop = ViewConfiguration.get(this).scaledTouchSlop
+        // Once a hold has turned into talking, a finger that drifts a little must not cancel the recording,
+        // so a drag that starts late needs a clearer move than one that starts straight away.
+        val lateDragSlop = (32 * d).toInt()
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragging = false
         var pressStart = 0L; var stopOnUp = false
-        // Tap: start, then tick or tap to finish. Hold: talk, release to finish. Move right away: drag the bubble.
+        // Tap: start, then tick or tap to finish. Hold: talk, release to finish. Move: drag the bubble, at any point in the press.
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -205,15 +213,18 @@ class DictationService : Service() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!dragging && !stopOnUp && (abs(dx) > slop * 2 || abs(dy) > slop * 2) &&
-                        System.currentTimeMillis() - pressStart < 400) {
+                    val threshold = if (System.currentTimeMillis() - pressStart < 400) slop * 2 else lateDragSlop
+                    if (!dragging && !stopOnUp && state.value != State.PROCESSING && (abs(dx) > threshold || abs(dy) > threshold)) {
                         dragging = true
                         if (state.value == State.RECORDING) cancelRecording()
+                        v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        v.animate().scaleX(1.15f).scaleY(1.15f).alpha(1f).setDuration(100).start()
                     }
                     if (dragging) { bubbleX = startX + dx.toInt(); params.y = startY + dy.toInt(); place() }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val held = System.currentTimeMillis() - pressStart
+                    if (dragging) paintBubble(state.value) // back to normal size and colour
                     if (dragging && inSnoozeZone(e.rawX, e.rawY)) {
                         bubbleX = startX; params.y = startY; place(); snooze()
                     } else if (dragging) { prefs.bubbleX = bubbleX; prefs.bubbleY = params.y }
@@ -254,6 +265,11 @@ class DictationService : Service() {
     /** Positions the window so the bubble stays where the user put it, whether or not the X shows. */
     private fun place() {
         val b = bar ?: return
+        // Keep the bubble fully on screen, also after a rotation or with a position saved on a bigger screen.
+        val m = resources.displayMetrics
+        val size = bubble?.layoutParams?.width ?: 0
+        bubbleX = bubbleX.coerceIn(0, (m.widthPixels - size).coerceAtLeast(0))
+        params.y = params.y.coerceIn(0, (m.heightPixels - size).coerceAtLeast(0))
         params.x = (bubbleX - if (cancelBtn?.visibility == View.VISIBLE) sideWidth else 0).coerceAtLeast(0)
         runCatching { wm.updateViewLayout(b, params) }
     }
