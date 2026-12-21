@@ -4,12 +4,14 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Tracks the focused editable field and inserts dictated text into it. */
@@ -19,11 +21,19 @@ class FocusService : AccessibilityService() {
         /** True while an editable field outside FlowLite has input focus. */
         val editableFocused = MutableStateFlow(false)
         @Volatile var focusedPackage: String? = null
+        /** Screen y of the top of the on-screen keyboard, or null while no keyboard shows. */
+        val keyboardTop = MutableStateFlow<Int?>(null)
         private val PLACEHOLDERS = setOf("message", "type a message", "write a message", "reply", "μήνυμα", "πληκτρολογήστε ένα μήνυμα")
     }
 
     override fun onServiceConnected() {
         instance = this
+        // Needed to see the keyboard's window, so the bubble can stay above it. Set here too, so it works
+        // before Android rereads the XML config after an update.
+        serviceInfo = serviceInfo.apply {
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            eventTypes = eventTypes or AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        }
         // Android binds accessibility services at boot, so this also restores the bubble after a restart.
         if (!DictationService.running && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED && android.provider.Settings.canDrawOverlays(this))
@@ -60,6 +70,7 @@ class FocusService : AccessibilityService() {
         instance = null
         handler.removeCallbacks(recheck)
         editableFocused.value = false
+        keyboardTop.value = null
         super.onDestroy()
     }
 
@@ -76,10 +87,16 @@ class FocusService : AccessibilityService() {
     }
 
     private fun updateFocus() {
+        updateKeyboard()
         val node = focusedEditable()
         val pkg = node?.packageName?.toString()
         focusedPackage = pkg ?: focusedPackage
         editableFocused.value = node != null && pkg != packageName
+    }
+
+    private fun updateKeyboard() {
+        val ime = runCatching { windows }.getOrNull()?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        keyboardTop.value = ime?.let { w -> Rect().also { w.getBoundsInScreen(it) }.takeIf { !it.isEmpty }?.top }
     }
 
     private fun focusedEditable(): AccessibilityNodeInfo? {

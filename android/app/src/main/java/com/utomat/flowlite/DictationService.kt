@@ -108,6 +108,8 @@ class DictationService : Service() {
     private var doneBtn: View? = null
     /** Screen x of the bubble itself. The window starts further left while the X button shows. */
     private var bubbleX = 0
+    /** Screen y the user put the bubble at. It shows higher while the keyboard would cover it. */
+    private var bubbleY = 0
     private var sideWidth = 0
     private lateinit var params: WindowManager.LayoutParams
     private val recorder = Recorder()
@@ -131,6 +133,7 @@ class DictationService : Service() {
                 .collect { bar?.visibility = if (it) View.VISIBLE else View.GONE }
         }
         scope.launch { state.collect { paintBubble(it) } }
+        scope.launch { FocusService.keyboardTop.collect { place() } }
         periodic = SyncManager.startPeriodic(this)
         scope.launch(Dispatchers.Default) { runCatching { Dictation.ensureEngine(this@DictationService) } } // warm up the model
     }
@@ -174,7 +177,7 @@ class DictationService : Service() {
             if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = prefs.bubbleX; y = prefs.bubbleY }
-        bubbleX = prefs.bubbleX
+        bubbleX = prefs.bubbleX; bubbleY = prefs.bubbleY
         val v = ImageView(this).apply {
             setImageResource(R.drawable.ic_parakeet)
             val pad = size / 5; setPadding(pad, pad, pad, pad)
@@ -220,14 +223,14 @@ class DictationService : Service() {
                         v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         v.animate().scaleX(1.15f).scaleY(1.15f).alpha(1f).setDuration(100).start()
                     }
-                    if (dragging) { bubbleX = startX + dx.toInt(); params.y = startY + dy.toInt(); place() }
+                    if (dragging) { bubbleX = startX + dx.toInt(); bubbleY = startY + dy.toInt(); place() }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val held = System.currentTimeMillis() - pressStart
                     if (dragging) paintBubble(state.value) // back to normal size and colour
                     if (dragging && inSnoozeZone(e.rawX, e.rawY)) {
-                        bubbleX = startX; params.y = startY; place(); snooze()
-                    } else if (dragging) { prefs.bubbleX = bubbleX; prefs.bubbleY = params.y }
+                        bubbleX = startX; bubbleY = startY; place(); snooze()
+                    } else if (dragging) { place(); bubbleY = params.y; prefs.bubbleX = bubbleX; prefs.bubbleY = bubbleY } // keep the spot the user sees
                     else if (state.value == State.RECORDING && (stopOnUp || held >= 400)) {
                         v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); stopAndTranscribe()
                     } // a quick tap leaves it recording until the next tap
@@ -269,7 +272,12 @@ class DictationService : Service() {
         val m = resources.displayMetrics
         val size = bubble?.layoutParams?.width ?: 0
         bubbleX = bubbleX.coerceIn(0, (m.widthPixels - size).coerceAtLeast(0))
-        params.y = params.y.coerceIn(0, (m.heightPixels - size).coerceAtLeast(0))
+        bubbleY = bubbleY.coerceIn(0, (m.heightPixels - size).coerceAtLeast(0))
+        // Android draws the keyboard over overlays, so a bubble under it could be neither seen nor dragged.
+        // Show it just above the keyboard; the saved spot comes back when the keyboard closes.
+        val kb = FocusService.keyboardTop.value
+        val maxY = if (kb != null && kb > size) kb - size - (8 * m.density).toInt() else Int.MAX_VALUE
+        params.y = bubbleY.coerceAtMost(maxY).coerceAtLeast(0)
         params.x = (bubbleX - if (cancelBtn?.visibility == View.VISIBLE) sideWidth else 0).coerceAtLeast(0)
         runCatching { wm.updateViewLayout(b, params) }
     }
