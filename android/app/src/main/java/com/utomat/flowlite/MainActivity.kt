@@ -171,7 +171,7 @@ private fun SetupScreen() {
 
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("FlowLite", style = MaterialTheme.typography.headlineMedium)
-        Text("Grant these once. The bubble appears when you tap a text field. Tap it to start and tap again to finish, or hold it and release.")
+        Text("Grant these once. The bubble appears when you tap a text field. Tap it to start and tap again to finish, or hold it and release. Drag it to move it.")
         Step("Microphone", "Records your voice. Audio stays on the phone.", mic) {
             micLauncher.launch(buildList {
                 add(Manifest.permission.RECORD_AUDIO)
@@ -384,7 +384,7 @@ private fun SettingsScreen() {
         }
         EngineDownload(engine)
 
-        Text("Tap the bubble to start and tap again to finish, or hold it and release. Drag it to the bottom centre to hide it for 10 minutes.",
+        Text("Tap the bubble to start and tap again to finish, or hold it and release. Drag it to move it anywhere, or to the bottom centre to hide it for 10 minutes.",
             style = MaterialTheme.typography.bodySmall)
         Text("Style", style = MaterialTheme.typography.titleMedium)
         listOf(Cleanup.Style.CASUAL to "Messages", Cleanup.Style.FORMAL to "Email and documents", Cleanup.Style.DEFAULT to "Other apps")
